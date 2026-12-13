@@ -99,16 +99,17 @@ static const uint8_t anqp_roaming[] = {
 	3, 0xaa, 0xaa, 0x03,
 	3, 0xaa, 0xaa, 0x04,
 };
-/* ITU-T E.212 test MCC 001, MNCs 01 through 04. GUD 0, then one PLMN List.
- * Each PLMN is 3 BCD octets: 001/01, 001/02, 001/03, 001/04.
- */
-static const uint8_t anqp_3gpp[] = {
-	0x00, 0x0f, 0x00, 0x0d, 0x04,
-	0x00, 0xf1, 0x10,
-	0x00, 0xf1, 0x20,
-	0x00, 0xf1, 0x30,
-	0x00, 0xf1, 0x40,
+/* "MCC-MNC". MCC is 3 digits. MNC is 2 or 3. These four are the ITU test range. */
+static const char *const plmn_ids[] = {
+	"001-01",
+	"001-02",
+	"001-03",
+	"001-04",
+	"310-260"
 };
+
+static uint8_t anqp_3gpp[5 + 3 * ARRAY_SIZE(plmn_ids)];
+static uint16_t anqp_3gpp_len;
 /* Realm count, then each realm: data-field length, encoding 0, no EAP methods.
  * zephyr.local is this lab. The .example realms are the dummy carriers.
  */
@@ -238,6 +239,73 @@ static bool wput(struct wbuf *b, const void *data, size_t len)
 	return true;
 }
 
+/* Pack one "MCC-MNC" id into the 3 BCD octets of a PLMN information item.
+ * A 2-digit MNC stores 0xf in the unused digit.
+ */
+static int plmn_id_to_octets(const char *id, uint8_t out[3])
+{
+	const char *dash;
+	const char *mnc;
+	size_t mcc_len;
+	size_t mnc_len;
+	size_t i;
+
+	if (id == NULL) {
+		return -EINVAL;
+	}
+	dash = strchr(id, '-');
+	if (dash == NULL) {
+		return -EINVAL;
+	}
+	mcc_len = (size_t)(dash - id);
+	mnc = dash + 1;
+	mnc_len = strlen(mnc);
+	if (mcc_len != 3 || (mnc_len != 2 && mnc_len != 3)) {
+		return -EINVAL;
+	}
+	for (i = 0; i < mcc_len; i++) {
+		if (id[i] < '0' || id[i] > '9') {
+			return -EINVAL;
+		}
+	}
+	for (i = 0; i < mnc_len; i++) {
+		if (mnc[i] < '0' || mnc[i] > '9') {
+			return -EINVAL;
+		}
+	}
+
+	out[0] = (uint8_t)(((id[1] - '0') << 4) | (id[0] - '0'));
+	out[1] = (uint8_t)(((mnc_len == 2 ? 0xf : (mnc[2] - '0')) << 4) | (id[2] - '0'));
+	out[2] = (uint8_t)(((mnc[1] - '0') << 4) | (mnc[0] - '0'));
+	return 0;
+}
+
+/* Build the 3GPP Cellular Network ANQP payload: GUD, one PLMN List, then each id. */
+static int plmn_ids_to_anqp(const char *const *ids, size_t count, uint8_t *out, size_t cap)
+{
+	size_t need;
+	size_t i;
+
+	if (ids == NULL || count == 0 || (1 + 3 * count) > 0x7f) {
+		return -EINVAL;
+	}
+	need = 5 + 3 * count;
+	if (out == NULL || need > cap) {
+		return -EINVAL;
+	}
+	out[0] = 0;
+	out[1] = (uint8_t)(3 + 3 * count);
+	out[2] = 0;
+	out[3] = (uint8_t)(1 + 3 * count);
+	out[4] = (uint8_t)count;
+	for (i = 0; i < count; i++) {
+		if (plmn_id_to_octets(ids[i], out + 5 + 3 * i) != 0) {
+			return -EINVAL;
+		}
+	}
+	return (int)need;
+}
+
 static bool put_anqp(struct wbuf *b, uint16_t id, const uint8_t *payload, uint16_t len)
 {
 	uint8_t hdr[4] = {id & 0xff, id >> 8, len & 0xff, len >> 8};
@@ -335,8 +403,8 @@ static size_t build_anqp(const uint8_t *query, uint16_t qlen, uint8_t *out, size
 	if (wanted(ids, nids, ANQP_NAI_REALM)) {
 		put_anqp(&b, ANQP_NAI_REALM, anqp_realm, sizeof(anqp_realm));
 	}
-	if (wanted(ids, nids, ANQP_3GPP_CELLULAR_NETWORK)) {
-		put_anqp(&b, ANQP_3GPP_CELLULAR_NETWORK, anqp_3gpp, sizeof(anqp_3gpp));
+	if (anqp_3gpp_len > 0 && wanted(ids, nids, ANQP_3GPP_CELLULAR_NETWORK)) {
+		put_anqp(&b, ANQP_3GPP_CELLULAR_NETWORK, anqp_3gpp, anqp_3gpp_len);
 	}
 	if (wanted(ids, nids, ANQP_DOMAIN_NAME)) {
 		put_anqp(&b, ANQP_DOMAIN_NAME, anqp_domain, sizeof(anqp_domain));
@@ -583,6 +651,14 @@ int main(void)
 		.security = WIFI_SECURITY_TYPE_NONE,
 	};
 	int ret;
+	int plmn_len;
+
+	plmn_len = plmn_ids_to_anqp(plmn_ids, ARRAY_SIZE(plmn_ids), anqp_3gpp, sizeof(anqp_3gpp));
+	if (plmn_len < 0) {
+		LOG_ERR("PLMN list encode failed (%d)", plmn_len);
+		return 0;
+	}
+	anqp_3gpp_len = (uint16_t)plmn_len;
 
 	k_work_init(&gas_work, gas_work_fn);
 	status_led_init();
