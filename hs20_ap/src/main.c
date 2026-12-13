@@ -5,13 +5,15 @@
  * (ANQP), a Roaming Consortium element, and a Hotspot 2.0 Release 2
  * indication. The consortium element names three dummy carriers; a fourth is
  * only in the ANQP reply, with the NAI realms and test PLMNs. Public Action
- * GAS requests are answered from the AP. The softAP has no 802.1X
- * authenticator, so this is not a Passpoint network a phone will join on its
- * own.
+ * GAS requests are answered from the AP. A phone that answers the beacon
+ * prints a console banner and blinks the status LED. The softAP has no
+ * 802.1X authenticator, so this is not a Passpoint network a phone will
+ * join on its own.
  */
 
 #include <string.h>
 
+#include <zephyr/drivers/gpio.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/net/dhcpv4_server.h>
@@ -152,6 +154,73 @@ struct gas_job {
 
 static struct gas_job gas_job;
 static struct k_work gas_work;
+
+/* GPIO2 is the blue LED on common ESP32 DevKit boards. Official DevKitC
+ * boards have no user LED; the banner still prints.
+ */
+#define STATUS_LED_NODE DT_ALIAS(led0)
+
+#if DT_NODE_HAS_STATUS(STATUS_LED_NODE, okay)
+static const struct gpio_dt_spec status_led = GPIO_DT_SPEC_GET(STATUS_LED_NODE, gpios);
+static struct k_work_delayable blink_work;
+static int blink_toggles;
+static bool status_led_ready;
+
+static void blink_work_fn(struct k_work *work)
+{
+	ARG_UNUSED(work);
+	if (!status_led_ready || blink_toggles <= 0) {
+		return;
+	}
+	/* Even counts are on, so a count of 6 flashes three times and ends off. */
+	gpio_pin_set_dt(&status_led, (blink_toggles % 2) == 0);
+	blink_toggles--;
+	if (blink_toggles > 0) {
+		k_work_schedule(&blink_work, K_MSEC(120));
+	}
+}
+
+static void status_led_init(void)
+{
+	k_work_init_delayable(&blink_work, blink_work_fn);
+	if (!gpio_is_ready_dt(&status_led)) {
+		LOG_WRN("status LED not ready; phone alerts will print only");
+		return;
+	}
+	if (gpio_pin_configure_dt(&status_led, GPIO_OUTPUT_INACTIVE) != 0) {
+		LOG_WRN("status LED configure failed; phone alerts will print only");
+		return;
+	}
+	status_led_ready = true;
+}
+
+static void status_led_blink(void)
+{
+	if (!status_led_ready) {
+		return;
+	}
+	/* Three flashes. Cancel a blink already in progress so the LED ends off. */
+	k_work_cancel_delayable(&blink_work);
+	gpio_pin_set_dt(&status_led, 0);
+	blink_toggles = 6;
+	k_work_schedule(&blink_work, K_NO_WAIT);
+}
+#else
+static void status_led_init(void)
+{
+}
+
+static void status_led_blink(void)
+{
+}
+#endif
+
+static void note_phone_response(const uint8_t sta[6], uint8_t dialog)
+{
+	printk("\n*** phone responded to beacon: " MACSTR " dialog %u ***\n", sta[0], sta[1],
+	       sta[2], sta[3], sta[4], sta[5], dialog);
+	status_led_blink();
+}
 
 struct wbuf {
 	uint8_t *p;
@@ -341,7 +410,8 @@ static void send_gas(const uint8_t sta[6], uint8_t dialog, uint8_t action, const
 		LOG_ERR("GAS response failed (%d)", err);
 		return;
 	}
-	LOG_INF("GAS dialog %u answered, %u ANQP bytes", dialog, (unsigned int)anqp_len);
+	LOG_INF("GAS dialog %u answered for " MACSTR ", %u ANQP bytes", dialog, sta[0], sta[1],
+		sta[2], sta[3], sta[4], sta[5], (unsigned int)anqp_len);
 }
 
 static void gas_work_fn(struct k_work *work)
@@ -368,6 +438,12 @@ static void gas_work_fn(struct k_work *work)
 	k_spin_unlock(&gas_job.lock, key);
 
 	send_gas(sta, dialog, action, query, query_len);
+	/* Initial request is the phone answering the beacon. Comeback frames
+	 * are the same dialog, so they stay on the ordinary answer log.
+	 */
+	if (action == GAS_INITIAL_REQUEST) {
+		note_phone_response(sta, dialog);
+	}
 }
 
 static void promiscuous_cb(void *buf, wifi_promiscuous_pkt_type_t type)
@@ -509,6 +585,7 @@ int main(void)
 	int ret;
 
 	k_work_init(&gas_work, gas_work_fn);
+	status_led_init();
 
 	if (iface == NULL) {
 		LOG_ERR("no network interface");
@@ -538,5 +615,6 @@ int main(void)
 	LOG_INF("802.11u test network, Hotspot 2.0 release 2, realm zephyr.local");
 	LOG_INF("dummy carriers: 3 consortium OIs in beacons, 4 OIs and 4 test PLMNs via ANQP");
 	LOG_INF("open AP at %s, no upstream internet", AP_IP);
+	LOG_INF("a phone that answers the beacon prints a banner and blinks GPIO2");
 	return 0;
 }
