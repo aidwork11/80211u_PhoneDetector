@@ -67,3 +67,4 @@
 /Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/dts/bindings/clock/espressif,esp32-clock.yaml
 /Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/dts/bindings/clock/clock-controller.yaml
 /Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/dts/bindings/input/gpio-keys.yaml
+/Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/dts/bindings/led/gpio-leds.yaml

@@ -29,4 +29,5 @@ empty_file.o: \
  /Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/include/zephyr/dt-bindings/input/input-event-codes.h \
  /Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/include/zephyr/dt-bindings/input/esp32-touch-sensor-input.h \
  /Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/dts/vendor/espressif/partitions_0x1000_amp.dtsi \
- /Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/dts/vendor/espressif/partitions_0x1000_amp_4M.dtsi
+ /Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/dts/vendor/espressif/partitions_0x1000_amp_4M.dtsi \
+ /Users/aidanworkman/Documents/RasPi/hs20_ap/boards/esp32_devkitc_esp32_procpu.overlay

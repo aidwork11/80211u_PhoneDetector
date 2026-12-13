@@ -1031,4 +1031,22 @@
  status = "okay";
 };
 # 0 "<command-line>" 2
+# 1 "/Users/aidanworkman/Documents/RasPi/hs20_ap/boards/esp32_devkitc_esp32_procpu.overlay" 1
+
+
+
+/ {
+ aliases {
+  led0 = &status_led;
+ };
+
+ leds {
+  compatible = "gpio-leds";
+
+  status_led: led_0 {
+   gpios = <&gpio0 2 (0 << 0)>;
+  };
+ };
+};
+# 0 "<command-line>" 2
 # 1 "/Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/misc/empty_file.c"

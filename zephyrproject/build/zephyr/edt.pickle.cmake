@@ -13,6 +13,7 @@ set_target_properties(${DEVICETREE_TARGET}
     "DT_ALIAS|i2c-0" "/soc/i2c@3ff53000"
     "DT_ALIAS|watchdog0" "/soc/watchdog@3ff5f048"
     "DT_ALIAS|sw0" "/buttons/button_0"
+    "DT_ALIAS|led0" "/leds/led_0"
     "DT_NODE|/" TRUE
     "DT_PROP|/|compatible" "espressif,esp32"
     "DT_REG|/|NUM" "0"
@@ -1558,6 +1559,18 @@ set_target_properties(${DEVICETREE_TARGET}
     "DT_REG|/buttons/button_0|ADDR" ""
     "DT_REG|/buttons/button_0|SIZE" ""
     "DT_UNIT_ADDR|/buttons/button_0" "NONE"
+    "DT_NODE|/leds" TRUE
+    "DT_PROP|/leds|compatible" "gpio-leds"
+    "DT_REG|/leds|NUM" "0"
+    "DT_REG|/leds|ADDR" ""
+    "DT_REG|/leds|SIZE" ""
+    "DT_UNIT_ADDR|/leds" "NONE"
+    "DT_NODE|/leds/led_0" TRUE
+    "DT_NODELABEL|status_led" "/leds/led_0"
+    "DT_REG|/leds/led_0|NUM" "0"
+    "DT_REG|/leds/led_0|ADDR" ""
+    "DT_REG|/leds/led_0|SIZE" ""
+    "DT_UNIT_ADDR|/leds/led_0" "NONE"
     "DT_COMP|espressif,esp32" "/"
     "DT_COMP|simple-bus" "/soc;/soc/gpio"
     "DT_COMP|zephyr,memory-region" "/soc/memory@40070000;/soc/memory@3ffe0000;/soc/memory@3ffae000;/soc/dcache0@3f400000;/soc/dcache1@3f800000;/soc/memory@3ff80000;/soc/memory@50000000;/soc/memory@40080000;/soc/icache0@400d0000"
@@ -1602,4 +1615,5 @@ set_target_properties(${DEVICETREE_TARGET}
     "DT_COMP|espressif,esp32-pinctrl" "/pin-controller"
     "DT_COMP|espressif,esp32-clock" "/clock"
     "DT_COMP|gpio-keys" "/buttons"
+    "DT_COMP|gpio-leds" "/leds"
 )
