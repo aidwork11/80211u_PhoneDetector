@@ -1,0 +1,5 @@
+set(kconfig_env_dirs)
+list(APPEND kconfig_env_dirs ZEPHYR_HAL_ESPRESSIF_MODULE_DIR=/Users/aidanworkman/Documents/RasPi/zephyrproject/modules/hal/espressif)
+list(APPEND kconfig_env_dirs ZEPHYR_MBEDTLS_MODULE_DIR=/Users/aidanworkman/Documents/RasPi/zephyrproject/modules/crypto/mbedtls)
+list(APPEND kconfig_env_dirs ZEPHYR_PICOLIBC_MODULE_DIR=/Users/aidanworkman/Documents/RasPi/zephyrproject/modules/lib/picolibc)
+list(APPEND kconfig_env_dirs ZEPHYR_TF_PSA_CRYPTO_MODULE_DIR=/Users/aidanworkman/Documents/RasPi/zephyrproject/modules/crypto/tf-psa-crypto)

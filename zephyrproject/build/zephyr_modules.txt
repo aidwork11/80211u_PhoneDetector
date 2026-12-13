@@ -1,0 +1,4 @@
+"hal_espressif":"/Users/aidanworkman/Documents/RasPi/zephyrproject/modules/hal/espressif":"/Users/aidanworkman/Documents/RasPi/zephyrproject/modules/hal/espressif/zephyr"
+"mbedtls":"/Users/aidanworkman/Documents/RasPi/zephyrproject/modules/crypto/mbedtls":"${ZEPHYR_MBEDTLS_CMAKE_DIR}"
+"picolibc":"/Users/aidanworkman/Documents/RasPi/zephyrproject/modules/lib/picolibc":"/Users/aidanworkman/Documents/RasPi/zephyrproject/modules/lib/picolibc"
+"tf-psa-crypto":"/Users/aidanworkman/Documents/RasPi/zephyrproject/modules/crypto/tf-psa-crypto":""

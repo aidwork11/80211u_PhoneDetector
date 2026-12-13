@@ -1,0 +1,3 @@
+[submodule "zephyrproject/modules/crypto/mbedtls"]
+	path = zephyrproject/modules/crypto/mbedtls
+	url = https://github.com/zephyrproject-rtos/mbedtls

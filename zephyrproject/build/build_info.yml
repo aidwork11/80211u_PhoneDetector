@@ -1,0 +1,48 @@
+cmake:
+  application:
+    configuration-dir: '/Users/aidanworkman/Documents/RasPi/hs20_ap'
+    source-dir: '/Users/aidanworkman/Documents/RasPi/hs20_ap'
+  board:
+    name: 'esp32_devkitc'
+    path:
+     - '/Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/boards/espressif/esp32_devkitc'
+    qualifiers: 'esp32/procpu'
+    revision: ''
+  devicetree:
+    bindings-dirs:
+     - '/Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/dts/bindings'
+    files:
+     - '/Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/boards/espressif/esp32_devkitc/esp32_devkitc_procpu.dts'
+    include-dirs:
+     - '/Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/include'
+     - '/Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/include/zephyr'
+     - '/Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/dts/common'
+     - '/Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/dts/vendor'
+     - '/Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/dts/tricore'
+     - '/Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/dts/rx'
+     - '/Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/dts/x86'
+     - '/Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/dts/xtensa'
+     - '/Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/dts/sparc'
+     - '/Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/dts/riscv'
+     - '/Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/dts/posix'
+     - '/Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/dts/arm64'
+     - '/Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/dts/arm'
+     - '/Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/dts/arc'
+     - '/Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/dts'
+  kconfig:
+    files:
+     - '/Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/boards/espressif/esp32_devkitc/esp32_devkitc_procpu_defconfig'
+     - '/Users/aidanworkman/Documents/RasPi/hs20_ap/prj.conf'
+    user-files:
+     - '/Users/aidanworkman/Documents/RasPi/hs20_ap/prj.conf'
+  toolchain:
+    name: 'zephyr'
+    path: '/Users/aidanworkman/zephyr-sdk-1.0.1'
+  zephyr:
+    version: '4.5.0'
+    zephyr-base: '/Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr'
+version: '0.1.0'
+west:
+  command: '/Users/aidanworkman/Documents/RasPi/zephyrproject/.venv/bin/west build -p always -b esp32_devkitc/esp32/procpu /Users/aidanworkman/Documents/RasPi/hs20_ap'
+  topdir: '/Users/aidanworkman/Documents/RasPi/zephyrproject'
+  version: '1.5.0'

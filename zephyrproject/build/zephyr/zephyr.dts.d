@@ -1,0 +1,32 @@
+empty_file.o: \
+ /Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/misc/empty_file.c \
+ /Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/boards/espressif/esp32_devkitc/esp32_devkitc_procpu.dts \
+ /Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/dts/xtensa/espressif/esp32/esp32.dtsi \
+ /Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/dts/xtensa/espressif/esp32/esp32_common.dtsi \
+ /Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/dts/common/mem.h \
+ /Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/dts/common/freq.h \
+ /Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/dts/xtensa/xtensa.dtsi \
+ /Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/dts/common/skeleton.dtsi \
+ /Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/include/zephyr/dt-bindings/adc/adc.h \
+ /Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/include/zephyr/dt-bindings/dt-util.h \
+ /Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/include/zephyr/sys/util_macro.h \
+ /Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/include/zephyr/sys/util_internal.h \
+ /Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/include/zephyr/sys/util_loops.h \
+ /Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/include/zephyr/sys/util_listify.h \
+ /Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/include/zephyr/sys/util_internal_is_eq.h \
+ /Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/include/zephyr/sys/util_internal_util_inc.h \
+ /Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/include/zephyr/sys/util_internal_util_dec.h \
+ /Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/include/zephyr/sys/util_internal_util_x2.h \
+ /Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/include/zephyr/dt-bindings/gpio/gpio.h \
+ /Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/include/zephyr/dt-bindings/i2c/i2c.h \
+ /Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/include/zephyr/dt-bindings/clock/esp32_clock.h \
+ /Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/include/zephyr/dt-bindings/interrupt-controller/esp-xtensa-intmux.h \
+ /Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/include/zephyr/dt-bindings/pinctrl/esp32-pinctrl.h \
+ /Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/include/zephyr/dt-bindings/pinctrl/esp-pinctrl-common.h \
+ /Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/include/zephyr/dt-bindings/pinctrl/esp32-gpio-sigmap.h \
+ /Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/include/zephyr/dt-bindings/pwm/pwm.h \
+ /Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/boards/espressif/esp32_devkitc/esp32_devkitc-pinctrl.dtsi \
+ /Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/include/zephyr/dt-bindings/input/input-event-codes.h \
+ /Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/include/zephyr/dt-bindings/input/esp32-touch-sensor-input.h \
+ /Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/dts/vendor/espressif/partitions_0x1000_amp.dtsi \
+ /Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/dts/vendor/espressif/partitions_0x1000_amp_4M.dtsi

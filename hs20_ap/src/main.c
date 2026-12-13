@@ -1,0 +1,491 @@
+/*
+ * Open 802.11u / Hotspot 2.0 lab access point for the ESP32-WROOM-32E.
+ *
+ * Beacons carry an Interworking element, an Advertisement Protocol element
+ * (ANQP), and a Hotspot 2.0 Release 2 indication. Public Action GAS requests
+ * are answered from the AP. The softAP has no 802.1X authenticator, so this
+ * is not a Passpoint network a phone will join on its own.
+ */
+
+#include <string.h>
+
+#include <zephyr/kernel.h>
+#include <zephyr/logging/log.h>
+#include <zephyr/net/dhcpv4_server.h>
+#include <zephyr/net/net_if.h>
+#include <zephyr/net/wifi_mgmt.h>
+
+#include <esp_mac.h>
+#include <esp_wifi.h>
+
+LOG_MODULE_REGISTER(hs20_ap, LOG_LEVEL_INF);
+
+#define MACSTR "%02x:%02x:%02x:%02x:%02x:%02x"
+
+#define SSID "Zephyr-HS20"
+#define AP_IP "192.168.4.1"
+#define AP_MASK "255.255.255.0"
+
+/* esp_wifi_driver.h: WIFI_APPIE_RAM_BEACON / PROBE_RSP. The blob copies these
+ * bytes onto the end of the beacon and probe response.
+ */
+#define APPIE_BEACON 11
+#define APPIE_PROBE_RSP 12
+
+#define WLAN_EID_INTERWORKING 107
+#define WLAN_EID_ADV_PROTO 108
+#define WLAN_EID_VENDOR 221
+
+#define ANQP_QUERY_LIST 256
+#define ANQP_CAPABILITY_LIST 257
+#define ANQP_VENUE_NAME 258
+#define ANQP_NETWORK_AUTH_TYPE 260
+#define ANQP_IP_ADDR_TYPE 262
+#define ANQP_NAI_REALM 263
+#define ANQP_DOMAIN_NAME 268
+#define ANQP_VENDOR_SPECIFIC 56797
+
+#define GAS_INITIAL_REQUEST 10
+#define GAS_INITIAL_RESPONSE 11
+#define GAS_COMEBACK_REQUEST 12
+#define GAS_COMEBACK_RESPONSE 13
+#define GAS_STATUS_NONE 60
+
+#define HS20_ANQP_TYPE 0x11
+#define HS20_QUERY_LIST 1
+#define HS20_CAPABILITY_LIST 2
+#define HS20_OPERATOR_NAME 3
+#define HS20_WAN_METRICS 4
+#define HS20_CONN_CAPABILITY 5
+
+extern int esp_wifi_set_appie_internal(uint8_t type, uint8_t *ie, uint16_t len, uint8_t flag);
+
+/* Access network type 14 (test), internet bit clear, venue group 2 type 8. */
+static const uint8_t hs20_ies[] = {
+	WLAN_EID_INTERWORKING, 3, 0x0e, 2, 8,
+	WLAN_EID_ADV_PROTO, 2, 0x7f, 0x00,
+	/* Release 2, downstream group frames disabled, ANQP domain id 0. */
+	WLAN_EID_VENDOR, 7, 0x50, 0x6f, 0x9a, 0x10, 0x15, 0x00, 0x00,
+};
+
+static const uint8_t anqp_cap[] = {
+	0x01, 0x01, 0x02, 0x01, 0x04, 0x01, 0x06, 0x01, 0x07, 0x01, 0x0c, 0x01, 0xdd, 0xdd,
+};
+/* Venue group 2 / type 8, then one name duple: eng, "Zephyr lab". */
+static const uint8_t anqp_venue[] = {
+	2, 8, 13, 'e', 'n', 'g', 'Z', 'e', 'p', 'h', 'y', 'r', ' ', 'l', 'a', 'b',
+};
+static const uint8_t anqp_auth[] = {0x00, 0x00, 0x00};
+static const uint8_t anqp_ip[] = {0x03};
+static const uint8_t anqp_realm[] = {
+	0x01, 0x00, 0x0f, 0x00, 0x00, 0x0c, 'z', 'e', 'p', 'h', 'y', 'r',
+	'.',  'l',  'o',  'c',  'a',  'l',  0x00,
+};
+static const uint8_t anqp_domain[] = {0x0c, 'z', 'e', 'p', 'h', 'y', 'r', '.', 'l', 'o', 'c', 'a', 'l'};
+
+static const uint8_t hs_cap[] = {HS20_CAPABILITY_LIST, HS20_OPERATOR_NAME, HS20_WAN_METRICS,
+				 HS20_CONN_CAPABILITY};
+/* Length covers the language code and the name. WAN link status is down. */
+static const uint8_t hs_name[] = {
+	10, 'e', 'n', 'g', 'Z', 'e', 'p', 'h', 'y', 'r',
+};
+static const uint8_t hs_wan[13] = {0x02};
+static const uint8_t hs_conn[] = {
+	6, 0, 80, 0, 6, 1, 187, 0,
+};
+
+static uint8_t bssid[6];
+
+struct gas_job {
+	struct k_spinlock lock;
+	bool pending;
+	uint8_t sta[6];
+	uint8_t dialog;
+	uint8_t action;
+	uint8_t query[384];
+	uint16_t query_len;
+};
+
+static struct gas_job gas_job;
+static struct k_work gas_work;
+
+struct wbuf {
+	uint8_t *p;
+	size_t n;
+	size_t cap;
+};
+
+static bool wput(struct wbuf *b, const void *data, size_t len)
+{
+	if (b->n + len > b->cap) {
+		return false;
+	}
+	memcpy(b->p + b->n, data, len);
+	b->n += len;
+	return true;
+}
+
+static bool put_anqp(struct wbuf *b, uint16_t id, const uint8_t *payload, uint16_t len)
+{
+	uint8_t hdr[4] = {id & 0xff, id >> 8, len & 0xff, len >> 8};
+
+	return wput(b, hdr, sizeof(hdr)) && (len == 0 || wput(b, payload, len));
+}
+
+static bool put_hs(struct wbuf *b, uint8_t subtype, const uint8_t *payload, uint16_t len)
+{
+	uint8_t body[8 + 16];
+	uint16_t blen = 6 + len;
+
+	if (len > 16) {
+		return false;
+	}
+	body[0] = 0x50;
+	body[1] = 0x6f;
+	body[2] = 0x9a;
+	body[3] = HS20_ANQP_TYPE;
+	body[4] = subtype;
+	body[5] = 0;
+	memcpy(body + 6, payload, len);
+	return put_anqp(b, ANQP_VENDOR_SPECIFIC, body, blen);
+}
+
+static bool wanted(const uint16_t *ids, int nids, uint16_t id)
+{
+	for (int i = 0; i < nids; i++) {
+		if (ids[i] == id) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static size_t build_anqp(const uint8_t *query, uint16_t qlen, uint8_t *out, size_t cap)
+{
+	uint16_t ids[12];
+	uint8_t subtypes[6];
+	int nids = 0;
+	int nsub = 0;
+	bool saw_list = false;
+	bool saw_hs_query = false;
+	struct wbuf b = {.p = out, .cap = cap};
+
+	for (uint16_t off = 0; off + 4 <= qlen;) {
+		uint16_t id = query[off] | (query[off + 1] << 8);
+		uint16_t len = query[off + 2] | (query[off + 3] << 8);
+		const uint8_t *payload = query + off + 4;
+
+		if ((uint32_t)off + 4 + len > qlen) {
+			break;
+		}
+		if (id == ANQP_QUERY_LIST) {
+			saw_list = true;
+			for (uint16_t i = 0; i + 1 < len && nids < (int)ARRAY_SIZE(ids); i += 2) {
+				ids[nids++] = payload[i] | (payload[i + 1] << 8);
+			}
+		} else if (id == ANQP_VENDOR_SPECIFIC && len >= 6 && payload[0] == 0x50 &&
+			   payload[1] == 0x6f && payload[2] == 0x9a && payload[3] == HS20_ANQP_TYPE &&
+			   payload[4] == HS20_QUERY_LIST) {
+			saw_hs_query = true;
+			for (uint16_t i = 6; i < len && nsub < (int)ARRAY_SIZE(subtypes); i++) {
+				subtypes[nsub++] = payload[i];
+			}
+		} else if (!saw_list && nids < (int)ARRAY_SIZE(ids)) {
+			ids[nids++] = id;
+		}
+		off = off + 4 + len;
+	}
+
+	if (!saw_list && nids == 0) {
+		ids[nids++] = ANQP_CAPABILITY_LIST;
+	}
+	if ((saw_list && wanted(ids, nids, ANQP_VENDOR_SPECIFIC) && !saw_hs_query) ||
+	    (!saw_list && !saw_hs_query && wanted(ids, nids, ANQP_VENDOR_SPECIFIC))) {
+		subtypes[nsub++] = HS20_CAPABILITY_LIST;
+	}
+
+	if (wanted(ids, nids, ANQP_CAPABILITY_LIST)) {
+		put_anqp(&b, ANQP_CAPABILITY_LIST, anqp_cap, sizeof(anqp_cap));
+	}
+	if (wanted(ids, nids, ANQP_VENUE_NAME)) {
+		put_anqp(&b, ANQP_VENUE_NAME, anqp_venue, sizeof(anqp_venue));
+	}
+	if (wanted(ids, nids, ANQP_NETWORK_AUTH_TYPE)) {
+		put_anqp(&b, ANQP_NETWORK_AUTH_TYPE, anqp_auth, sizeof(anqp_auth));
+	}
+	if (wanted(ids, nids, ANQP_IP_ADDR_TYPE)) {
+		put_anqp(&b, ANQP_IP_ADDR_TYPE, anqp_ip, sizeof(anqp_ip));
+	}
+	if (wanted(ids, nids, ANQP_NAI_REALM)) {
+		put_anqp(&b, ANQP_NAI_REALM, anqp_realm, sizeof(anqp_realm));
+	}
+	if (wanted(ids, nids, ANQP_DOMAIN_NAME)) {
+		put_anqp(&b, ANQP_DOMAIN_NAME, anqp_domain, sizeof(anqp_domain));
+	}
+	for (int i = 0; i < nsub; i++) {
+		switch (subtypes[i]) {
+		case HS20_CAPABILITY_LIST:
+			put_hs(&b, HS20_CAPABILITY_LIST, hs_cap, sizeof(hs_cap));
+			break;
+		case HS20_OPERATOR_NAME:
+			put_hs(&b, HS20_OPERATOR_NAME, hs_name, sizeof(hs_name));
+			break;
+		case HS20_WAN_METRICS:
+			put_hs(&b, HS20_WAN_METRICS, hs_wan, sizeof(hs_wan));
+			break;
+		case HS20_CONN_CAPABILITY:
+			put_hs(&b, HS20_CONN_CAPABILITY, hs_conn, sizeof(hs_conn));
+			break;
+		default:
+			break;
+		}
+	}
+	return b.n;
+}
+
+static void send_gas(const uint8_t sta[6], uint8_t dialog, uint8_t action, const uint8_t *query,
+		     uint16_t query_len)
+{
+	uint8_t frame[640];
+	uint8_t anqp[480];
+	size_t anqp_len = 0;
+	size_t n = 0;
+	uint8_t response_action = GAS_INITIAL_RESPONSE;
+	uint16_t status = 0;
+
+	if (action == GAS_COMEBACK_REQUEST) {
+		response_action = GAS_COMEBACK_RESPONSE;
+		status = GAS_STATUS_NONE;
+	} else {
+		anqp_len = build_anqp(query, query_len, anqp, sizeof(anqp));
+	}
+
+	memset(frame, 0, 24);
+	frame[0] = 0xd0;
+	memcpy(frame + 4, sta, 6);
+	memcpy(frame + 10, bssid, 6);
+	memcpy(frame + 16, bssid, 6);
+	n = 24;
+	frame[n++] = 4;
+	frame[n++] = response_action;
+	frame[n++] = dialog;
+	frame[n++] = status & 0xff;
+	frame[n++] = status >> 8;
+	if (response_action == GAS_COMEBACK_RESPONSE) {
+		frame[n++] = 0;
+	}
+	frame[n++] = 0;
+	frame[n++] = 0;
+	memcpy(frame + n, hs20_ies + 5, 4);
+	n += 4;
+	frame[n++] = anqp_len & 0xff;
+	frame[n++] = anqp_len >> 8;
+	if (anqp_len > 0) {
+		memcpy(frame + n, anqp, anqp_len);
+		n += anqp_len;
+	}
+
+	esp_err_t err = esp_wifi_80211_tx(WIFI_IF_AP, frame, n, true);
+
+	if (err != ESP_OK) {
+		LOG_ERR("GAS response failed (%d)", err);
+		return;
+	}
+	LOG_INF("GAS dialog %u answered, %u ANQP bytes", dialog, (unsigned int)anqp_len);
+}
+
+static void gas_work_fn(struct k_work *work)
+{
+	uint8_t sta[6];
+	uint8_t query[sizeof(gas_job.query)];
+	uint16_t query_len;
+	uint8_t dialog;
+	uint8_t action;
+
+	ARG_UNUSED(work);
+	k_spinlock_key_t key = k_spin_lock(&gas_job.lock);
+
+	if (!gas_job.pending) {
+		k_spin_unlock(&gas_job.lock, key);
+		return;
+	}
+	memcpy(sta, gas_job.sta, 6);
+	dialog = gas_job.dialog;
+	action = gas_job.action;
+	query_len = gas_job.query_len;
+	memcpy(query, gas_job.query, query_len);
+	gas_job.pending = false;
+	k_spin_unlock(&gas_job.lock, key);
+
+	send_gas(sta, dialog, action, query, query_len);
+}
+
+static void promiscuous_cb(void *buf, wifi_promiscuous_pkt_type_t type)
+{
+	const wifi_promiscuous_pkt_t *pkt = buf;
+	const uint8_t *frame;
+	unsigned int len;
+	unsigned int body;
+	unsigned int adv_len;
+	uint16_t query_len;
+
+	if (type != WIFI_PKT_MGMT || pkt == NULL) {
+		return;
+	}
+	if (pkt->rx_ctrl.sig_len < 24 + 4) {
+		return;
+	}
+	len = pkt->rx_ctrl.sig_len - 4;
+	frame = pkt->payload;
+	if (frame[0] != 0xd0 || memcmp(frame + 4, bssid, 6) != 0) {
+		return;
+	}
+	if (len < 24 + 7 || frame[24] != 4) {
+		return;
+	}
+	if (frame[25] != GAS_INITIAL_REQUEST && frame[25] != GAS_COMEBACK_REQUEST) {
+		return;
+	}
+
+	body = 27;
+	query_len = 0;
+	if (frame[25] == GAS_INITIAL_REQUEST) {
+		if (body + 2 > len || frame[body] != WLAN_EID_ADV_PROTO) {
+			return;
+		}
+		adv_len = frame[body + 1];
+		body += 2 + adv_len;
+		if (body + 2 > len) {
+			return;
+		}
+		query_len = frame[body] | (frame[body + 1] << 8);
+		body += 2;
+		if (body + query_len > len || query_len > sizeof(gas_job.query)) {
+			return;
+		}
+	}
+
+	k_spinlock_key_t key = k_spin_lock(&gas_job.lock);
+
+	if (gas_job.pending) {
+		k_spin_unlock(&gas_job.lock, key);
+		return;
+	}
+	memcpy(gas_job.sta, frame + 10, 6);
+	gas_job.dialog = frame[26];
+	gas_job.action = frame[25];
+	gas_job.query_len = query_len;
+	if (query_len > 0) {
+		memcpy(gas_job.query, frame + body, query_len);
+	}
+	gas_job.pending = true;
+	k_spin_unlock(&gas_job.lock, key);
+	k_work_submit(&gas_work);
+}
+
+static int install_ies(void)
+{
+	int err;
+
+	err = esp_wifi_set_appie_internal(APPIE_BEACON, (uint8_t *)hs20_ies, sizeof(hs20_ies), 0);
+	if (err) {
+		LOG_ERR("beacon IE install failed (%d)", err);
+		return err;
+	}
+	err = esp_wifi_set_appie_internal(APPIE_PROBE_RSP, (uint8_t *)hs20_ies, sizeof(hs20_ies), 0);
+	if (err) {
+		LOG_ERR("probe response IE install failed (%d)", err);
+		return err;
+	}
+	return 0;
+}
+
+static int enable_gas(void)
+{
+	wifi_promiscuous_filter_t filter = {.filter_mask = WIFI_PROMIS_FILTER_MASK_MGMT};
+	esp_err_t err;
+
+	err = esp_wifi_set_promiscuous_filter(&filter);
+	if (err != ESP_OK) {
+		LOG_ERR("promiscuous filter failed (%d)", err);
+		return -EIO;
+	}
+	err = esp_wifi_set_promiscuous_rx_cb(promiscuous_cb);
+	if (err != ESP_OK) {
+		LOG_ERR("promiscuous callback failed (%d)", err);
+		return -EIO;
+	}
+	err = esp_wifi_set_promiscuous(true);
+	if (err != ESP_OK) {
+		LOG_ERR("promiscuous mode failed (%d)", err);
+		return -EIO;
+	}
+	return 0;
+}
+
+static int configure_ipv4(struct net_if *iface)
+{
+	struct net_in_addr addr;
+	struct net_in_addr mask;
+
+	if (net_addr_pton(NET_AF_INET, AP_IP, &addr) || net_addr_pton(NET_AF_INET, AP_MASK, &mask)) {
+		return -EINVAL;
+	}
+	net_if_ipv4_set_gw(iface, &addr);
+	if (net_if_ipv4_addr_add(iface, &addr, NET_ADDR_MANUAL, 0) == NULL) {
+		return -EIO;
+	}
+	if (!net_if_ipv4_set_netmask_by_addr(iface, &addr, &mask)) {
+		return -EIO;
+	}
+	addr.s4_addr[3] = 10;
+	if (net_dhcpv4_server_start(iface, &addr) != 0) {
+		return -EIO;
+	}
+	return 0;
+}
+
+int main(void)
+{
+	struct net_if *iface = net_if_get_default();
+	static const uint8_t ssid[] = SSID;
+	struct wifi_connect_req_params ap = {
+		.ssid = ssid,
+		.ssid_length = sizeof(ssid) - 1,
+		.channel = 6,
+		.band = WIFI_FREQ_BAND_2_4_GHZ,
+		.security = WIFI_SECURITY_TYPE_NONE,
+	};
+	int ret;
+
+	k_work_init(&gas_work, gas_work_fn);
+
+	if (iface == NULL) {
+		LOG_ERR("no network interface");
+		return 0;
+	}
+	ret = configure_ipv4(iface);
+	if (ret) {
+		LOG_ERR("IPv4 setup failed (%d)", ret);
+		return 0;
+	}
+
+	ret = net_mgmt(NET_REQUEST_WIFI_AP_ENABLE, iface, &ap, sizeof(ap));
+	if (ret) {
+		LOG_ERR("AP enable failed (%d)", ret);
+		return 0;
+	}
+	if (esp_read_mac(bssid, ESP_MAC_WIFI_SOFTAP) != ESP_OK) {
+		LOG_ERR("softAP MAC unavailable");
+		return 0;
+	}
+	if (install_ies() || enable_gas()) {
+		return 0;
+	}
+
+	LOG_INF("SSID %s  channel 6  " MACSTR, SSID, bssid[0], bssid[1], bssid[2], bssid[3],
+		bssid[4], bssid[5]);
+	LOG_INF("802.11u test network, Hotspot 2.0 release 2, realm zephyr.local");
+	LOG_INF("open AP at %s, no upstream internet", AP_IP);
+	return 0;
+}
