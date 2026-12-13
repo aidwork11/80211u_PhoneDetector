@@ -22,10 +22,11 @@
 
 	/* node '/aliases' defined in zephyr/dts/common/skeleton.dtsi:15 */
 	aliases {
-		uart-0 = &uart0;   /* in zephyr/boards/espressif/esp32_devkitc/esp32_devkitc_procpu.dts:19 */
-		i2c-0 = &i2c0;     /* in zephyr/boards/espressif/esp32_devkitc/esp32_devkitc_procpu.dts:20 */
-		sw0 = &button0;    /* in zephyr/boards/espressif/esp32_devkitc/esp32_devkitc_procpu.dts:21 */
-		watchdog0 = &wdt0; /* in zephyr/boards/espressif/esp32_devkitc/esp32_devkitc_procpu.dts:22 */
+		uart-0 = &uart0;    /* in zephyr/boards/espressif/esp32_devkitc/esp32_devkitc_procpu.dts:19 */
+		i2c-0 = &i2c0;      /* in zephyr/boards/espressif/esp32_devkitc/esp32_devkitc_procpu.dts:20 */
+		sw0 = &button0;     /* in zephyr/boards/espressif/esp32_devkitc/esp32_devkitc_procpu.dts:21 */
+		watchdog0 = &wdt0;  /* in zephyr/boards/espressif/esp32_devkitc/esp32_devkitc_procpu.dts:22 */
+		led0 = &status_led; /* in ../hs20_ap/boards/esp32_devkitc_esp32_procpu.overlay:6 */
 	};
 
 	/* node '/soc' defined in zephyr/dts/xtensa/xtensa.dtsi:10 */
@@ -970,6 +971,16 @@
 			gpios = < &gpio0 0x0 0x11 >; /* in zephyr/boards/espressif/esp32_devkitc/esp32_devkitc_procpu.dts:29 */
 			label = "BOOT Button";       /* in zephyr/boards/espressif/esp32_devkitc/esp32_devkitc_procpu.dts:30 */
 			zephyr,code = < 0xb >;       /* in zephyr/boards/espressif/esp32_devkitc/esp32_devkitc_procpu.dts:31 */
+		};
+	};
+
+	/* node '/leds' defined in ../hs20_ap/boards/esp32_devkitc_esp32_procpu.overlay:9 */
+	leds {
+		compatible = "gpio-leds"; /* in ../hs20_ap/boards/esp32_devkitc_esp32_procpu.overlay:10 */
+
+		/* node '/leds/led_0' defined in ../hs20_ap/boards/esp32_devkitc_esp32_procpu.overlay:12 */
+		status_led: led_0 {
+			gpios = < &gpio0 0x2 0x0 >; /* in ../hs20_ap/boards/esp32_devkitc_esp32_procpu.overlay:13 */
 		};
 	};
 };

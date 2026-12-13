@@ -13,6 +13,7 @@ cmake:
      - '/Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/dts/bindings'
     files:
      - '/Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/boards/espressif/esp32_devkitc/esp32_devkitc_procpu.dts'
+     - '/Users/aidanworkman/Documents/RasPi/hs20_ap/boards/esp32_devkitc_esp32_procpu.overlay'
     include-dirs:
      - '/Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/include'
      - '/Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/include/zephyr'
@@ -29,6 +30,8 @@ cmake:
      - '/Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/dts/arm'
      - '/Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/dts/arc'
      - '/Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/dts'
+    user-files:
+     - '/Users/aidanworkman/Documents/RasPi/hs20_ap/boards/esp32_devkitc_esp32_procpu.overlay'
   kconfig:
     files:
      - '/Users/aidanworkman/Documents/RasPi/zephyrproject/zephyr/boards/espressif/esp32_devkitc/esp32_devkitc_procpu_defconfig'
