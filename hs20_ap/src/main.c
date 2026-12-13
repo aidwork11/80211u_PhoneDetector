@@ -2,9 +2,12 @@
  * Open 802.11u / Hotspot 2.0 lab access point for the ESP32-WROOM-32E.
  *
  * Beacons carry an Interworking element, an Advertisement Protocol element
- * (ANQP), and a Hotspot 2.0 Release 2 indication. Public Action GAS requests
- * are answered from the AP. The softAP has no 802.1X authenticator, so this
- * is not a Passpoint network a phone will join on its own.
+ * (ANQP), a Roaming Consortium element, and a Hotspot 2.0 Release 2
+ * indication. The consortium element names three dummy carriers; a fourth is
+ * only in the ANQP reply, with the NAI realms and test PLMNs. Public Action
+ * GAS requests are answered from the AP. The softAP has no 802.1X
+ * authenticator, so this is not a Passpoint network a phone will join on its
+ * own.
  */
 
 #include <string.h>
@@ -34,14 +37,17 @@ LOG_MODULE_REGISTER(hs20_ap, LOG_LEVEL_INF);
 
 #define WLAN_EID_INTERWORKING 107
 #define WLAN_EID_ADV_PROTO 108
+#define WLAN_EID_ROAMING_CONSORTIUM 111
 #define WLAN_EID_VENDOR 221
 
 #define ANQP_QUERY_LIST 256
 #define ANQP_CAPABILITY_LIST 257
 #define ANQP_VENUE_NAME 258
 #define ANQP_NETWORK_AUTH_TYPE 260
+#define ANQP_ROAMING_CONSORTIUM 261
 #define ANQP_IP_ADDR_TYPE 262
 #define ANQP_NAI_REALM 263
+#define ANQP_3GPP_CELLULAR_NETWORK 264
 #define ANQP_DOMAIN_NAME 268
 #define ANQP_VENDOR_SPECIFIC 56797
 
@@ -60,16 +66,23 @@ LOG_MODULE_REGISTER(hs20_ap, LOG_LEVEL_INF);
 
 extern int esp_wifi_set_appie_internal(uint8_t type, uint8_t *ie, uint16_t len, uint8_t flag);
 
-/* Access network type 14 (test), internet bit clear, venue group 2 type 8. */
+/* Access network type 14 (test), internet bit clear, venue group 2 type 8.
+ * The consortium element holds the first three dummy OIs. One more OI is
+ * only in the ANQP list, so the Number of ANQP OIs field is 1. OI #1 and
+ * OI #2 are 3 octets (0x33); OI #3's length is whatever remains.
+ */
 static const uint8_t hs20_ies[] = {
 	WLAN_EID_INTERWORKING, 3, 0x0e, 2, 8,
 	WLAN_EID_ADV_PROTO, 2, 0x7f, 0x00,
+	WLAN_EID_ROAMING_CONSORTIUM, 11, 1, 0x33, 0xaa, 0xaa, 0x01, 0xaa, 0xaa, 0x02, 0xaa, 0xaa,
+	0x03,
 	/* Release 2, downstream group frames disabled, ANQP domain id 0. */
 	WLAN_EID_VENDOR, 7, 0x50, 0x6f, 0x9a, 0x10, 0x15, 0x00, 0x00,
 };
 
 static const uint8_t anqp_cap[] = {
-	0x01, 0x01, 0x02, 0x01, 0x04, 0x01, 0x06, 0x01, 0x07, 0x01, 0x0c, 0x01, 0xdd, 0xdd,
+	0x01, 0x01, 0x02, 0x01, 0x04, 0x01, 0x05, 0x01, 0x06, 0x01, 0x07, 0x01, 0x08, 0x01,
+	0x0c, 0x01, 0xdd, 0xdd,
 };
 /* Venue group 2 / type 8, then one name duple: eng, "Zephyr lab". */
 static const uint8_t anqp_venue[] = {
@@ -77,11 +90,42 @@ static const uint8_t anqp_venue[] = {
 };
 static const uint8_t anqp_auth[] = {0x00, 0x00, 0x00};
 static const uint8_t anqp_ip[] = {0x03};
-static const uint8_t anqp_realm[] = {
-	0x01, 0x00, 0x0f, 0x00, 0x00, 0x0c, 'z', 'e', 'p', 'h', 'y', 'r',
-	'.',  'l',  'o',  'c',  'a',  'l',  0x00,
+/* All four dummy OIs, including the three already in the beacon. */
+static const uint8_t anqp_roaming[] = {
+	3, 0xaa, 0xaa, 0x01,
+	3, 0xaa, 0xaa, 0x02,
+	3, 0xaa, 0xaa, 0x03,
+	3, 0xaa, 0xaa, 0x04,
 };
-static const uint8_t anqp_domain[] = {0x0c, 'z', 'e', 'p', 'h', 'y', 'r', '.', 'l', 'o', 'c', 'a', 'l'};
+/* ITU-T E.212 test MCC 001, MNCs 01 through 04. GUD 0, then one PLMN List.
+ * Each PLMN is 3 BCD octets: 001/01, 001/02, 001/03, 001/04.
+ */
+static const uint8_t anqp_3gpp[] = {
+	0x00, 0x0f, 0x00, 0x0d, 0x04,
+	0x00, 0xf1, 0x10,
+	0x00, 0xf1, 0x20,
+	0x00, 0xf1, 0x30,
+	0x00, 0xf1, 0x40,
+};
+/* Realm count, then each realm: data-field length, encoding 0, no EAP methods.
+ * zephyr.local is this lab. The .example realms are the dummy carriers.
+ */
+static const uint8_t anqp_realm[] = {
+	0x05, 0x00,
+	0x0f, 0x00, 0x00, 0x0c, 'z', 'e', 'p', 'h', 'y', 'r', '.', 'l', 'o', 'c', 'a', 'l', 0x00,
+	0x10, 0x00, 0x00, 0x0d, 'a', 'l', 'p', 'h', 'a', '.', 'e', 'x', 'a', 'm', 'p', 'l', 'e', 0x00,
+	0x10, 0x00, 0x00, 0x0d, 'b', 'r', 'a', 'v', 'o', '.', 'e', 'x', 'a', 'm', 'p', 'l', 'e', 0x00,
+	0x12, 0x00, 0x00, 0x0f, 'c', 'h', 'a', 'r', 'l', 'i', 'e', '.', 'e', 'x', 'a', 'm', 'p', 'l', 'e',
+	0x00,
+	0x10, 0x00, 0x00, 0x0d, 'd', 'e', 'l', 't', 'a', '.', 'e', 'x', 'a', 'm', 'p', 'l', 'e', 0x00,
+};
+static const uint8_t anqp_domain[] = {
+	0x0c, 'z', 'e', 'p', 'h', 'y', 'r', '.', 'l', 'o', 'c', 'a', 'l',
+	0x0d, 'a', 'l', 'p', 'h', 'a', '.', 'e', 'x', 'a', 'm', 'p', 'l', 'e',
+	0x0d, 'b', 'r', 'a', 'v', 'o', '.', 'e', 'x', 'a', 'm', 'p', 'l', 'e',
+	0x0f, 'c', 'h', 'a', 'r', 'l', 'i', 'e', '.', 'e', 'x', 'a', 'm', 'p', 'l', 'e',
+	0x0d, 'd', 'e', 'l', 't', 'a', '.', 'e', 'x', 'a', 'm', 'p', 'l', 'e',
+};
 
 static const uint8_t hs_cap[] = {HS20_CAPABILITY_LIST, HS20_OPERATOR_NAME, HS20_WAN_METRICS,
 				 HS20_CONN_CAPABILITY};
@@ -213,11 +257,17 @@ static size_t build_anqp(const uint8_t *query, uint16_t qlen, uint8_t *out, size
 	if (wanted(ids, nids, ANQP_NETWORK_AUTH_TYPE)) {
 		put_anqp(&b, ANQP_NETWORK_AUTH_TYPE, anqp_auth, sizeof(anqp_auth));
 	}
+	if (wanted(ids, nids, ANQP_ROAMING_CONSORTIUM)) {
+		put_anqp(&b, ANQP_ROAMING_CONSORTIUM, anqp_roaming, sizeof(anqp_roaming));
+	}
 	if (wanted(ids, nids, ANQP_IP_ADDR_TYPE)) {
 		put_anqp(&b, ANQP_IP_ADDR_TYPE, anqp_ip, sizeof(anqp_ip));
 	}
 	if (wanted(ids, nids, ANQP_NAI_REALM)) {
 		put_anqp(&b, ANQP_NAI_REALM, anqp_realm, sizeof(anqp_realm));
+	}
+	if (wanted(ids, nids, ANQP_3GPP_CELLULAR_NETWORK)) {
+		put_anqp(&b, ANQP_3GPP_CELLULAR_NETWORK, anqp_3gpp, sizeof(anqp_3gpp));
 	}
 	if (wanted(ids, nids, ANQP_DOMAIN_NAME)) {
 		put_anqp(&b, ANQP_DOMAIN_NAME, anqp_domain, sizeof(anqp_domain));
@@ -486,6 +536,7 @@ int main(void)
 	LOG_INF("SSID %s  channel 6  " MACSTR, SSID, bssid[0], bssid[1], bssid[2], bssid[3],
 		bssid[4], bssid[5]);
 	LOG_INF("802.11u test network, Hotspot 2.0 release 2, realm zephyr.local");
+	LOG_INF("dummy carriers: 3 consortium OIs in beacons, 4 OIs and 4 test PLMNs via ANQP");
 	LOG_INF("open AP at %s, no upstream internet", AP_IP);
 	return 0;
 }
