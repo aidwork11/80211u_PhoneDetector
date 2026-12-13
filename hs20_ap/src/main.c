@@ -1,14 +1,17 @@
 /*
- * Open 802.11u / Hotspot 2.0 lab access point for the ESP32-WROOM-32E.
+ * 802.11u / Hotspot 2.0 lab access point for the ESP32-WROOM-32E.
  *
- * Beacons carry an Interworking element, an Advertisement Protocol element
- * (ANQP), a Roaming Consortium element, and a Hotspot 2.0 Release 2
- * indication. The consortium element names three dummy carriers; a fourth is
- * only in the ANQP reply, with the NAI realms and test PLMNs. Public Action
- * GAS requests are answered from the AP. A phone that answers the beacon
- * prints a console banner and blinks the status LED. The softAP has no
- * 802.1X authenticator, so this is not a Passpoint network a phone will
- * join on its own.
+ * Beacons carry an Interworking element (chargeable public, internet bit
+ * set), an Advertisement Protocol element (ANQP), a Roaming Consortium
+ * element, and a Hotspot 2.0 Release 2 indication. The consortium element
+ * names three dummy carriers; a fourth is only in the ANQP reply. That reply
+ * also names PLMN 310-260, the realm wlan.mnc260.mcc310.3gppnetwork.org, and
+ * the domain t-mobile.com, which is what a T-Mobile phone matches. The beacon
+ * is advertised as WPA2-Enterprise so the phone runs Passpoint discovery and
+ * sends GAS. Public Action GAS requests are answered from the AP. A phone
+ * that answers the beacon prints a console banner and blinks the status LED.
+ * There is no 802.1X authenticator, so the phone will not finish joining, and
+ * there is no upstream internet.
  */
 
 #include <string.h>
@@ -37,6 +40,7 @@ LOG_MODULE_REGISTER(hs20_ap, LOG_LEVEL_INF);
 #define APPIE_BEACON 11
 #define APPIE_PROBE_RSP 12
 
+#define WLAN_EID_RSN 48
 #define WLAN_EID_INTERWORKING 107
 #define WLAN_EID_ADV_PROTO 108
 #define WLAN_EID_ROAMING_CONSORTIUM 111
@@ -68,18 +72,29 @@ LOG_MODULE_REGISTER(hs20_ap, LOG_LEVEL_INF);
 
 extern int esp_wifi_set_appie_internal(uint8_t type, uint8_t *ie, uint16_t len, uint8_t flag);
 
-/* Access network type 14 (test), internet bit clear, venue group 2 type 8.
- * The consortium element holds the first three dummy OIs. One more OI is
- * only in the ANQP list, so the Number of ANQP OIs field is 1. OI #1 and
- * OI #2 are 3 octets (0x33); OI #3's length is whatever remains.
+/* Chargeable public (2) with the internet bit set, venue group 2 type 8.
+ * A test network with the internet bit clear is skipped by phone Passpoint
+ * discovery. The consortium element holds the first three dummy OIs. One more
+ * OI is only in the ANQP list, so the Number of ANQP OIs field is 1. OI #1
+ * and OI #2 are 3 octets (0x33); OI #3's length is whatever remains. The
+ * Advertisement Protocol element stays at offset 5; GAS responses copy it.
  */
 static const uint8_t hs20_ies[] = {
-	WLAN_EID_INTERWORKING, 3, 0x0e, 2, 8,
+	WLAN_EID_INTERWORKING, 3, 0x12, 2, 8,
 	WLAN_EID_ADV_PROTO, 2, 0x7f, 0x00,
 	WLAN_EID_ROAMING_CONSORTIUM, 11, 1, 0x33, 0xaa, 0xaa, 0x01, 0xaa, 0xaa, 0x02, 0xaa, 0xaa,
 	0x03,
 	/* Release 2, downstream group frames disabled, ANQP domain id 0. */
 	WLAN_EID_VENDOR, 7, 0x50, 0x6f, 0x9a, 0x10, 0x15, 0x00, 0x00,
+};
+
+/* WPA2-Enterprise, CCMP, PMF required. Appended only when the stack will not
+ * advertise enterprise mode itself. Without an RSN element the phone treats
+ * the BSS as open and does not send GAS.
+ */
+static const uint8_t rsn_ie[] = {
+	WLAN_EID_RSN, 20, 0x01, 0x00, 0x00, 0x0f, 0xac, 0x04, 0x01, 0x00, 0x00, 0x0f, 0xac, 0x04, 0x01,
+	0x00, 0x00, 0x0f, 0xac, 0x01, 0xc0, 0x00,
 };
 
 static const uint8_t anqp_cap[] = {
@@ -110,17 +125,21 @@ static const char *const plmn_ids[] = {
 
 static uint8_t anqp_3gpp[5 + 3 * ARRAY_SIZE(plmn_ids)];
 static uint16_t anqp_3gpp_len;
-/* Realm count, then each realm: data-field length, encoding 0, no EAP methods.
- * zephyr.local is this lab. The .example realms are the dummy carriers.
+/* Realm count, then each realm. zephyr.local is this lab. The .example realms
+ * are the dummy carriers and list no EAP methods. The 3GPP realm is the one a
+ * T-Mobile SIM matches: encoding 0, EAP-AKA, credential type USIM.
  */
 static const uint8_t anqp_realm[] = {
-	0x05, 0x00,
+	0x06, 0x00,
 	0x0f, 0x00, 0x00, 0x0c, 'z', 'e', 'p', 'h', 'y', 'r', '.', 'l', 'o', 'c', 'a', 'l', 0x00,
 	0x10, 0x00, 0x00, 0x0d, 'a', 'l', 'p', 'h', 'a', '.', 'e', 'x', 'a', 'm', 'p', 'l', 'e', 0x00,
 	0x10, 0x00, 0x00, 0x0d, 'b', 'r', 'a', 'v', 'o', '.', 'e', 'x', 'a', 'm', 'p', 'l', 'e', 0x00,
 	0x12, 0x00, 0x00, 0x0f, 'c', 'h', 'a', 'r', 'l', 'i', 'e', '.', 'e', 'x', 'a', 'm', 'p', 'l', 'e',
 	0x00,
 	0x10, 0x00, 0x00, 0x0d, 'd', 'e', 'l', 't', 'a', '.', 'e', 'x', 'a', 'm', 'p', 'l', 'e', 0x00,
+	0x2b, 0x00, 0x00, 34, 'w', 'l', 'a', 'n', '.', 'm', 'n', 'c', '2', '6', '0', '.', 'm', 'c', 'c',
+	'3', '1', '0', '.', '3', 'g', 'p', 'p', 'n', 'e', 't', 'w', 'o', 'r', 'k', '.', 'o', 'r', 'g',
+	0x01, 0x06, 23, 0x01, 0x05, 0x01, 0x02,
 };
 static const uint8_t anqp_domain[] = {
 	0x0c, 'z', 'e', 'p', 'h', 'y', 'r', '.', 'l', 'o', 'c', 'a', 'l',
@@ -128,15 +147,18 @@ static const uint8_t anqp_domain[] = {
 	0x0d, 'b', 'r', 'a', 'v', 'o', '.', 'e', 'x', 'a', 'm', 'p', 'l', 'e',
 	0x0f, 'c', 'h', 'a', 'r', 'l', 'i', 'e', '.', 'e', 'x', 'a', 'm', 'p', 'l', 'e',
 	0x0d, 'd', 'e', 'l', 't', 'a', '.', 'e', 'x', 'a', 'm', 'p', 'l', 'e',
+	0x0c, 't', '-', 'm', 'o', 'b', 'i', 'l', 'e', '.', 'c', 'o', 'm',
+	34, 'w', 'l', 'a', 'n', '.', 'm', 'n', 'c', '2', '6', '0', '.', 'm', 'c', 'c', '3', '1', '0',
+	'.', '3', 'g', 'p', 'p', 'n', 'e', 't', 'w', 'o', 'r', 'k', '.', 'o', 'r', 'g',
 };
 
 static const uint8_t hs_cap[] = {HS20_CAPABILITY_LIST, HS20_OPERATOR_NAME, HS20_WAN_METRICS,
 				 HS20_CONN_CAPABILITY};
-/* Length covers the language code and the name. WAN link status is down. */
+/* Length covers the language code and the name. WAN link status is up. */
 static const uint8_t hs_name[] = {
 	10, 'e', 'n', 'g', 'Z', 'e', 'p', 'h', 'y', 'r',
 };
-static const uint8_t hs_wan[13] = {0x02};
+static const uint8_t hs_wan[13] = {0x01};
 static const uint8_t hs_conn[] = {
 	6, 0, 80, 0, 6, 1, 187, 0,
 };
@@ -433,8 +455,8 @@ static size_t build_anqp(const uint8_t *query, uint16_t qlen, uint8_t *out, size
 static void send_gas(const uint8_t sta[6], uint8_t dialog, uint8_t action, const uint8_t *query,
 		     uint16_t query_len)
 {
-	uint8_t frame[640];
-	uint8_t anqp[480];
+	uint8_t frame[800];
+	uint8_t anqp[640];
 	size_t anqp_len = 0;
 	size_t n = 0;
 	uint8_t response_action = GAS_INITIAL_RESPONSE;
@@ -577,19 +599,53 @@ static void promiscuous_cb(void *buf, wifi_promiscuous_pkt_type_t type)
 	k_work_submit(&gas_work);
 }
 
-static int install_ies(void)
+static int install_ies(bool append_rsn)
 {
+	uint8_t ies[sizeof(hs20_ies) + sizeof(rsn_ie)];
+	size_t len = sizeof(hs20_ies);
 	int err;
 
-	err = esp_wifi_set_appie_internal(APPIE_BEACON, (uint8_t *)hs20_ies, sizeof(hs20_ies), 0);
+	memcpy(ies, hs20_ies, len);
+	if (append_rsn) {
+		memcpy(ies + len, rsn_ie, sizeof(rsn_ie));
+		len += sizeof(rsn_ie);
+	}
+
+	err = esp_wifi_set_appie_internal(APPIE_BEACON, ies, len, 0);
 	if (err) {
 		LOG_ERR("beacon IE install failed (%d)", err);
 		return err;
 	}
-	err = esp_wifi_set_appie_internal(APPIE_PROBE_RSP, (uint8_t *)hs20_ies, sizeof(hs20_ies), 0);
+	err = esp_wifi_set_appie_internal(APPIE_PROBE_RSP, ies, len, 0);
 	if (err) {
 		LOG_ERR("probe response IE install failed (%d)", err);
 		return err;
+	}
+	return 0;
+}
+
+/* Ask the stack to advertise WPA2-Enterprise. That sets the privacy bit and
+ * the RSN element phones require before they will query a Hotspot 2.0 AP.
+ * Association still fails later: nothing here completes 802.1X.
+ */
+static int advertise_wpa2_enterprise(void)
+{
+	wifi_config_t cfg;
+	esp_err_t err;
+
+	err = esp_wifi_get_config(WIFI_IF_AP, &cfg);
+	if (err != ESP_OK) {
+		LOG_ERR("AP config read failed (%d)", err);
+		return -EIO;
+	}
+	cfg.ap.authmode = WIFI_AUTH_WPA2_ENTERPRISE;
+	cfg.ap.pairwise_cipher = WIFI_CIPHER_TYPE_CCMP;
+	cfg.ap.pmf_cfg.capable = true;
+	cfg.ap.pmf_cfg.required = true;
+	err = esp_wifi_set_config(WIFI_IF_AP, &cfg);
+	if (err != ESP_OK) {
+		LOG_WRN("stack will not advertise WPA2-Enterprise (%d); appending an RSN element", err);
+		return -EIO;
 	}
 	return 0;
 }
@@ -682,15 +738,16 @@ int main(void)
 		LOG_ERR("softAP MAC unavailable");
 		return 0;
 	}
-	if (install_ies() || enable_gas()) {
+	if (install_ies(advertise_wpa2_enterprise() != 0) || enable_gas()) {
 		return 0;
 	}
 
 	LOG_INF("SSID %s  channel 6  " MACSTR, SSID, bssid[0], bssid[1], bssid[2], bssid[3],
 		bssid[4], bssid[5]);
-	LOG_INF("802.11u test network, Hotspot 2.0 release 2, realm zephyr.local");
-	LOG_INF("dummy carriers: 3 consortium OIs in beacons, 4 OIs and 4 test PLMNs via ANQP");
-	LOG_INF("open AP at %s, no upstream internet", AP_IP);
+	LOG_INF("Hotspot 2.0 release 2, chargeable public, WPA2-Enterprise advertisement");
+	LOG_INF("T-Mobile selectors: PLMN 310-260, realm wlan.mnc260.mcc310.3gppnetwork.org");
+	LOG_INF("domain t-mobile.com; dummy consortium OIs remain in the beacon");
+	LOG_INF("AP at %s, no 802.1X authenticator and no upstream internet", AP_IP);
 	LOG_INF("a phone that answers the beacon prints a banner and blinks GPIO2");
 	return 0;
 }
